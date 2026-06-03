@@ -1,16 +1,33 @@
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
-import ChatBubble from '../components/ChatBubble';
+import CrisisAlert from '../components/CrisisAlert';
 import RiskAlert from '../components/RiskAlert';
-import { AI_API_KEY, AI_BASE_URL, AI_MODEL, analyzeEmotionWithApi, createApiReply } from '../utils/aiApi';
+import { ChatCaretaker } from '../caretakers/chatCaretaker';
+import { SendMessageCommand } from '../commands/chatCommand';
+import { CommandInvoker } from '../commands/commandInvoker';
+import { MessageFactory } from '../factories/messageFactory';
+import { ChatMemento } from '../mementos/chatMemento';
+import { CrisisAlertObserver } from '../observers/crisisObserver';
+import { PersistObserver } from '../observers/persistObserver';
+import { EmotionServiceFacade } from '../services/emotionFacade';
+import { EmotionSubject } from '../subjects/emotionSubject';
+import { fetchEmotionHistory } from '../utils/api';
+import { AI_API_KEY, AI_BASE_URL, AI_MODEL } from '../utils/aiApi';
 import {
-  addChatMessages,
-  addEmotionRecord,
   clearChatMessages,
   getChatMessages,
   getProfile,
   setChatMessages,
+  setEmotionRecords,
   type ChatMessage,
 } from '../utils/storage';
+import type { ApiChatMessage } from '../utils/api';
+
+const emotionSubject = new EmotionSubject();
+emotionSubject.attach(new CrisisAlertObserver());
+emotionSubject.attach(new PersistObserver());
+
+const chatCaretaker = new ChatCaretaker();
+const commandInvoker = new CommandInvoker();
 
 const welcomeMessage: ChatMessage = {
   id: 'welcome',
@@ -24,8 +41,18 @@ function createId() {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+function normalizeChatMessages(apiMessages: ApiChatMessage[]): ChatMessage[] {
+  return apiMessages.map((message) => ({
+    ...message,
+    emotion: message.emotion ?? undefined,
+    score: message.score ?? undefined,
+    riskLevel: message.riskLevel ?? undefined,
+  }));
+}
+
 export default function Chat() {
   const profile = getProfile();
+  const facade = EmotionServiceFacade.getInstance();
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     const stored = getChatMessages();
     return stored.length > 0 ? stored : [welcomeMessage];
@@ -38,9 +65,20 @@ export default function Chat() {
     .some((message) => message.riskLevel === 'high');
 
   useEffect(() => {
-    if (getChatMessages().length === 0) {
-      setChatMessages([welcomeMessage]);
-    }
+    fetchEmotionHistory()
+      .then((result) => {
+        const savedMessages = normalizeChatMessages(result.messages);
+        const history = savedMessages.length > 0 ? [welcomeMessage, ...savedMessages] : [welcomeMessage];
+        setMessages(history);
+        chatCaretaker.add(new ChatMemento(history));
+        setChatMessages(history);
+        setEmotionRecords(result.records);
+      })
+      .catch(() => {
+        if (getChatMessages().length === 0) {
+          setChatMessages([welcomeMessage]);
+        }
+      });
   }, []);
 
   useEffect(() => {
@@ -54,7 +92,7 @@ export default function Chat() {
     setInput('');
     setIsSending(true);
 
-    const analysis = await analyzeEmotionWithApi(content);
+    const analysis = await facade.analyze(content);
     const now = new Date().toISOString();
     const userMessage: ChatMessage = {
       id: createId(),
@@ -69,18 +107,9 @@ export default function Chat() {
     };
 
     const messagesBeforeSend = messages;
-    setMessages([...messagesBeforeSend, userMessage]);
-    addChatMessages([userMessage]);
-    addEmotionRecord({
-      id: userMessage.id,
-      content,
-      emotion: analysis.emotion,
-      score: analysis.score,
-      riskLevel: analysis.riskLevel,
-      analysisSource: analysis.analysisSource,
-      analysisModel: analysis.analysisModel,
-      time: now,
-    });
+    const optimisticMessages = commandInvoker.invoke(new SendMessageCommand(userMessage, messagesBeforeSend));
+    setMessages(optimisticMessages);
+    chatCaretaker.add(new ChatMemento(optimisticMessages));
 
     const apiHistory = messagesBeforeSend
       .filter((message) => message.id !== 'welcome')
@@ -88,16 +117,34 @@ export default function Chat() {
         role: message.role === 'user' ? ('user' as const) : ('assistant' as const),
         content: message.content,
       }));
-    const reply = await createApiReply(content, analysis, apiHistory);
-    const aiMessage: ChatMessage = {
-      id: createId(),
-      role: 'ai',
-      content: reply,
-      time: new Date().toISOString(),
-    };
-    setMessages((current) => [...current, aiMessage]);
-    addChatMessages([aiMessage]);
-    setIsSending(false);
+    try {
+      const reply = await facade.createReply(content, analysis, apiHistory);
+      emotionSubject.notify({
+        userText: content,
+        emotion: analysis.emotion,
+        score: analysis.score,
+        riskLevel: analysis.riskLevel,
+        aiReply: reply,
+      });
+      const saved = await facade.persistChat(content, reply, analysis);
+      const nextMessages = [...messagesBeforeSend, ...normalizeChatMessages(saved.messages)];
+      setMessages(nextMessages);
+      chatCaretaker.add(new ChatMemento(nextMessages));
+      setChatMessages(nextMessages);
+    } catch (error) {
+      const aiMessage: ChatMessage = {
+        id: createId(),
+        role: 'ai',
+        content: error instanceof Error ? error.message : '服务维护中，请稍后重试。',
+        time: new Date().toISOString(),
+      };
+      const nextMessages = [...messagesBeforeSend, userMessage, aiMessage];
+      setMessages(nextMessages);
+      chatCaretaker.add(new ChatMemento(nextMessages));
+      setChatMessages(nextMessages);
+    } finally {
+      setIsSending(false);
+    }
   }
 
   function handleSubmit(event: FormEvent) {
@@ -106,6 +153,14 @@ export default function Chat() {
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+      event.preventDefault();
+      const previous = chatCaretaker.undo() ?? new ChatMemento(commandInvoker.undoLast() ?? messages);
+      setMessages(previous.messages);
+      setChatMessages(previous.messages);
+      return;
+    }
+
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       sendMessage();
@@ -115,6 +170,7 @@ export default function Chat() {
   function resetChat() {
     clearChatMessages();
     setMessages([welcomeMessage]);
+    chatCaretaker.add(new ChatMemento([welcomeMessage]));
     setChatMessages([welcomeMessage]);
   }
 
@@ -136,11 +192,10 @@ export default function Chat() {
       </section>
 
       {latestHighRisk && <RiskAlert />}
+      <CrisisAlert open={latestHighRisk} />
 
       <section className="chat-window" aria-label="聊天记录">
-        {messages.map((message) => (
-          <ChatBubble key={message.id} message={message} nickname={profile.nickname} />
-        ))}
+        {messages.map((message) => MessageFactory.create(message, profile))}
         {isSending && (
           <div className="typing-indicator" aria-live="polite">
             正在识别情绪并生成回复...

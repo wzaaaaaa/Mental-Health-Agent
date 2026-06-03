@@ -6,14 +6,20 @@ import {
   type RiskLevel,
 } from './emotion';
 import { createMockReply } from './mockAI';
+import { PrivacyProxy } from '../proxies/privacyProxy';
+import { EmotionContext } from '../strategies/emotionContext';
+import { ApiEmotionStrategy } from '../strategies/apiStrategy';
+import { LocalEmotionStrategy } from '../strategies/localStrategy';
+import { AnxietyTemplate } from '../templates/anxietyTemplate';
+import { DefaultTemplate } from '../templates/defaultTemplate';
+import { DepressionTemplate } from '../templates/depressionTemplate';
+import type { ResponseTemplate } from '../templates/responseTemplate';
 
-// Demo only: paste your key and OpenAI-compatible base URL here.
-// Warning: frontend code exposes these values to anyone who opens DevTools.
-export const AI_API_KEY = '';
-export const AI_BASE_URL = '';
-export const AI_MODEL = 'gpt-4o-mini';
+export const AI_API_KEY = import.meta.env.VITE_AI_API_KEY ?? '';
+export const AI_BASE_URL = import.meta.env.VITE_AI_BASE_URL ?? 'https://open.bigmodel.cn/api/paas/v4';
+export const AI_MODEL = import.meta.env.VITE_AI_MODEL ?? 'glm-4-flash';
 
-type ApiMessage = {
+export type ApiMessage = {
   role: 'system' | 'user' | 'assistant';
   content: string;
 };
@@ -45,6 +51,15 @@ function createFallbackAnalysis(text: string): EmotionAnalysisResult {
     analysisSource: 'local',
     analysisModel: 'local-keyword-fallback',
   };
+}
+
+export function createLocalReply(text: string, analysis: EmotionAnalysis): string {
+  const templates: Partial<Record<Emotion, ResponseTemplate>> = {
+    anxiety: new AnxietyTemplate(),
+    depression: new DepressionTemplate(),
+  };
+  const template = templates[analysis.emotion] ?? new DefaultTemplate();
+  return template.generate(text, analysis.emotion);
 }
 
 function normalizeEmotion(value: unknown): Emotion {
@@ -91,6 +106,7 @@ function parseJsonObject(content: string) {
     emotion?: unknown;
     score?: unknown;
     riskLevel?: unknown;
+    risk_level?: unknown;
   };
 }
 
@@ -111,7 +127,7 @@ export async function createApiReply(
   history: ApiMessage[],
 ) {
   if (!hasApiConfig()) {
-    return createMockReply(text, analysis);
+    return createLocalReply(text, analysis);
   }
 
   const endpoint = getChatCompletionEndpoint();
@@ -127,8 +143,6 @@ export async function createApiReply(
       headers: {
         Authorization: `Bearer ${AI_API_KEY}`,
         'Content-Type': 'application/json',
-        'HTTP-Referer': window.location.origin,
-        'X-Title': 'pku-mental-health-demo',
       },
       body: JSON.stringify({
         model: AI_MODEL,
@@ -144,43 +158,54 @@ export async function createApiReply(
 
     const data = (await response.json()) as ChatCompletionResponse;
     const content = data.choices?.[0]?.message?.content?.trim();
-    return content || createMockReply(text, analysis);
+    return content || createLocalReply(text, analysis);
   } catch (error) {
     console.warn('AI API failed, fallback to mock reply.', error);
-    return `${createMockReply(text, analysis)}\n\n（Demo 提示：真实 API 调用失败，已自动使用本地 mock 回复。请检查 API Key、Base URL、模型名或浏览器 CORS 设置。）`;
+    return `${createLocalReply(text, analysis)}\n\n（Demo 提示：真实 API 调用失败，已自动使用本地模板回复。请检查 API Key、Base URL、模型名或浏览器 CORS 设置。）`;
   }
 }
 
 export async function analyzeEmotionWithApi(text: string): Promise<EmotionAnalysisResult> {
+  return PrivacyProxy.analyze(text, async (sanitizedText) => {
+    const context = new EmotionContext(hasApiConfig() ? new ApiEmotionStrategy() : new LocalEmotionStrategy());
+    try {
+      return await context.analyze(sanitizedText);
+    } catch (error) {
+      console.warn('Emotion API failed, fallback to local strategy.', error);
+      context.setStrategy(new LocalEmotionStrategy());
+      return context.analyze(sanitizedText);
+    }
+  });
+}
+
+export async function analyzeEmotionWithRemoteApi(text: string): Promise<EmotionAnalysisResult> {
   if (!hasApiConfig()) {
-    return createFallbackAnalysis(text);
+    throw new Error('AI API config is missing.');
   }
 
-  try {
     const response = await fetch(getChatCompletionEndpoint(), {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${AI_API_KEY}`,
         'Content-Type': 'application/json',
-        'HTTP-Referer': window.location.origin,
-        'X-Title': 'pku-mental-health-demo',
       },
       body: JSON.stringify({
         model: AI_MODEL,
         temperature: 0,
         max_tokens: 160,
+        response_format: { type: 'json_object' },
         messages: [
           {
             role: 'system',
             content: [
               '你是情绪识别分类器，只输出严格 JSON，不要输出解释。',
-              '根据用户文本识别 emotion、score、riskLevel。',
+              '根据用户文本识别 emotion、score、risk_level。',
               'emotion 只能是 anxiety, stress, depression, anger, fatigue, loneliness, positive, neutral, crisis 之一。',
               'score 是 1 到 10 的整数，表示情绪强度或困扰强度。',
-              'riskLevel 只能是 low, medium, high。',
-              '如果文本表达自伤、自杀、想死、不想活、伤害自己等含义，emotion 必须为 crisis，riskLevel 必须为 high，score 必须为 10。',
+              'risk_level 只能是 low, medium, high。',
+              '如果文本表达自伤、自杀、想死、不想活、伤害自己等含义，emotion 必须为 crisis，risk_level 必须为 high，score 必须为 10。',
               '如果文本表达失恋、难受、伤心、崩溃、绝望、失眠、撑不住等，不能判为 neutral。',
-              '输出格式示例：{"emotion":"depression","score":7,"riskLevel":"medium"}',
+              '输出格式示例：{"emotion":"depression","score":7,"risk_level":"medium"}',
             ].join('\n'),
           },
           { role: 'user', content: text },
@@ -201,7 +226,8 @@ export async function analyzeEmotionWithApi(text: string): Promise<EmotionAnalys
     const parsed = parseJsonObject(content);
     const emotion = normalizeEmotion(parsed.emotion);
     const score = emotion === 'crisis' ? 10 : clampScore(parsed.score);
-    const riskLevel = emotion === 'crisis' ? 'high' : normalizeRiskLevel(parsed.riskLevel, emotion, score);
+    const riskLevel =
+      emotion === 'crisis' ? 'high' : normalizeRiskLevel(parsed.riskLevel ?? parsed.risk_level, emotion, score);
 
     return {
       emotion,
@@ -210,8 +236,4 @@ export async function analyzeEmotionWithApi(text: string): Promise<EmotionAnalys
       analysisSource: 'api',
       analysisModel: AI_MODEL,
     };
-  } catch (error) {
-    console.warn('Emotion API failed, fallback to local analysis.', error);
-    return createFallbackAnalysis(text);
-  }
 }
