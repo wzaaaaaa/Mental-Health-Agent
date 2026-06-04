@@ -84,7 +84,6 @@ export default function Report() {
           <p className="eyebrow">Report</p>
           <h1>情绪趋势报告</h1>
           <p>
-            报告数据来自当前浏览器 localStorage 中的历史聊天记录。
             {isReanalyzing ? ' 正在调用 API 重新识别历史记录...' : ''}
           </p>
         </div>

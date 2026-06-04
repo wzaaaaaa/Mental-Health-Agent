@@ -72,7 +72,6 @@ export default function Resources() {
         <div>
           <p className="eyebrow">Resources</p>
           <h1>校园资源推荐</h1>
-          <p>以下为课程 Demo 写死的示例资源，不代表真实预约入口。</p>
         </div>
         {latest && (
           <EmotionBadge
@@ -103,7 +102,7 @@ export default function Resources() {
       </section>
 
       <section className="panel secondary-panel">
-        <h2>全部示例资源</h2>
+        <h2>其他资源</h2>
         <div className="resource-list">
           {resources.map((resource) => (
             <div key={resource.title}>

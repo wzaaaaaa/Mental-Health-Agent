@@ -19,11 +19,10 @@ export default function Dashboard() {
     <div className="content-stack">
       <section className="hero-panel">
         <div>
-          <p className="eyebrow">PKU Mental Health Demo</p>
+          <p className="eyebrow">PKU Mental Health </p>
           <h1>{profile.nickname}，今天想从哪里开始？</h1>
           <p>
-            这是一个面向课程展示的 AI 心理健康陪伴与情绪支持系统，使用本地 mock
-            回复和浏览器 localStorage 展示完整功能流程。
+            保持开心 🤠
           </p>
         </div>
         <div className="status-card">
@@ -55,10 +54,9 @@ export default function Dashboard() {
       </section>
 
       <section className="info-panel">
-        <h2>演示边界</h2>
+        <h2>边界提醒</h2>
         <p>
-          本系统不进行医学诊断，不替代专业心理咨询。它只用于展示情绪识别、支持性回复、趋势记录和校园资源推荐等课程 Demo
-          功能。
+          本系统不进行医学诊断，不替代专业心理咨询。它只用于简单情绪识别、支持性回复、趋势记录和校园资源推荐功能。
         </p>
       </section>
     </div>

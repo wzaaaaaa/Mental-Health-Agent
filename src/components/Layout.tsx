@@ -33,8 +33,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <div className="brand" onClick={() => navigate('/')} role="button" tabIndex={0}>
           <span className="brand-mark">PKU</span>
           <span>
-            <strong>心晴陪伴</strong>
-            <small>AI 情绪支持 Demo</small>
+            <strong>AI 情绪健康助手</strong>
           </span>
         </div>
         <nav className="desktop-nav">

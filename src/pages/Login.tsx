@@ -74,10 +74,6 @@ export default function Login() {
         <div className="login-hero">
           <span className="brand-mark">PKU</span>
           <h1>AI 心理健康陪伴与情绪支持系统</h1>
-          <p>
-            Demo 中仅模拟身份验证。用户档案会通过后端 API 写入本地 SQLite
-            数据库，不连接真实北大认证系统。
-          </p>
         </div>
         <form className="form" onSubmit={handleSubmit}>
           <div className="auth-tabs" role="tablist" aria-label="登录与注册切换">

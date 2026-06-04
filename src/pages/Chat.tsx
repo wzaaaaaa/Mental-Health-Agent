@@ -124,7 +124,7 @@ export default function Chat() {
         <div>
           <p className="eyebrow">AI Companion</p>
           <h1>AI 陪伴聊天</h1>
-          <p>聊天中仅展示虚拟昵称：{profile.nickname}</p>
+          <p>聊天中昵称：{profile.nickname}</p>
           <p className="api-status">
             情绪识别/API 回复：{AI_API_KEY ? '已配置真实接口' : '未配置，使用本地 mock'} · Model：{AI_MODEL} ·
             Base URL：{AI_BASE_URL}

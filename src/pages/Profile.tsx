@@ -53,8 +53,7 @@ export default function Profile() {
         <p className="eyebrow">Profile</p>
         <h1>匿名设置</h1>
         <p className="muted">
-          聊天页面只显示虚拟昵称，不显示真实邮箱和学号。用户档案保存在后端 SQLite
-          数据库中，浏览器 localStorage 只保存登录凭证和展示所需的昵称缓存。
+          聊天页面将你的显示虚拟昵称
         </p>
         <form className="form" onSubmit={handleSubmit}>
           <label>
